@@ -43,6 +43,10 @@ on:
         description: 'Chemins node_modules à mettre en cache (multi-lignes). Défaut = racine hoistée nx. Ajouter apps/*/node_modules si le repo niche des deps.'
         type: string
         default: 'node_modules'
+      cache_only:
+        description: 'Mode réchauffage : peuple le cache node_modules (checkout + npm ci) puis sarrête, sans navigateur ni tests. À appeler sur push main pour que toutes les PR héritent dun cache chaud.'
+        type: boolean
+        default: false
     secrets:
       NX_CLOUD_ACCESS_TOKEN:
         description: 'Nx Cloud access token for remote caching'
@@ -93,9 +97,11 @@ jobs:
       # de node_modules : no-op quand les versions coïncident, téléchargement
       # rapide sinon. Les deps OS restent fournies par l'image (pas de --with-deps).
       - name: Sync browsers with the checked-out Playwright version
+        if: ${{ !inputs.cache_only }}
         run: npx playwright install ${{ inputs.playwright_browsers }}
 
       - name: Run E2E tests
+        if: ${{ !inputs.cache_only }}
         run: ${{ inputs.e2e_command }}
         env:
           CI: true
@@ -103,7 +109,7 @@ jobs:
 
       - name: Upload results
         uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && !inputs.cache_only
         with:
           name: ${{ inputs.artifact_name }}
           path: |
