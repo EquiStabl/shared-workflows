@@ -39,6 +39,10 @@ on:
         description: 'Runner label. Self-hosted doit être en containerMode kubernetes (job container:). Défaut ubuntu-latest.'
         type: string
         default: 'ubuntu-latest'
+      node_modules_paths:
+        description: 'Chemins node_modules à mettre en cache (multi-lignes). Défaut = racine hoistée nx. Ajouter apps/*/node_modules si le repo niche des deps.'
+        type: string
+        default: 'node_modules'
     secrets:
       NX_CLOUD_ACCESS_TOKEN:
         description: 'Nx Cloud access token for remote caching'
@@ -59,12 +63,27 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
 
+      # Pas de `cache: 'npm'` : dans ce conteneur il ne raccourcit pas npm ci
+      # (mesuré : npm ci = 10 min AVEC ce cache actif) et sa restauration coûte
+      # ~2min30 sur le step setup-node. Le cache node_modules ci-dessous le remplace.
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ inputs.node_version }}
-          cache: 'npm'
+
+      # Le cache 'npm' de setup-node ne se restaure pas dans ce conteneur, donc
+      # npm ci re-télécharge tout à chaque run (~11 min vs ~1 min hors conteneur).
+      # On cache directement node_modules et on skippe npm ci sur hit exact.
+      # La clé inclut l'image : les modules natifs sont compilés pour SON glibc/node,
+      # donc un bump d'image doit invalider le cache (sinon crash "invalid ELF").
+      - name: Cache node_modules
+        id: node_modules_cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ inputs.node_modules_paths }}
+          key: e2e-node-modules-${{ inputs.playwright_image }}-${{ hashFiles('**/package-lock.json') }}
 
       - name: Install dependencies
+        if: steps.node_modules_cache.outputs.cache-hit != 'true'
         run: npm ci
 
       # L'image fige les navigateurs pour UNE version de Playwright. Dès que le
