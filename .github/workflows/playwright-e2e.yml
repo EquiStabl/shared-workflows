@@ -39,14 +39,10 @@ on:
         description: 'Runner label. Self-hosted doit être en containerMode kubernetes (job container:). Défaut ubuntu-latest.'
         type: string
         default: 'ubuntu-latest'
-      node_modules_paths:
-        description: 'Chemins node_modules à mettre en cache (multi-lignes). Défaut = racine hoistée nx. Ajouter apps/*/node_modules si le repo niche des deps.'
+      npm_registry:
+        description: 'Registre npm pour npm ci (ex: miroir LAN Verdaccio/Nexus pour éviter le WAN lent des runners). Vide = registre du .npmrc du repo.'
         type: string
-        default: 'node_modules'
-      cache_only:
-        description: 'Mode réchauffage : peuple le cache node_modules (checkout + npm ci) puis sarrête, sans navigateur ni tests. À appeler sur push main pour que toutes les PR héritent dun cache chaud.'
-        type: boolean
-        default: false
+        default: ''
     secrets:
       NX_CLOUD_ACCESS_TOKEN:
         description: 'Nx Cloud access token for remote caching'
@@ -68,26 +64,20 @@ jobs:
           ref: ${{ inputs.ref }}
 
       # Pas de `cache: 'npm'` : dans ce conteneur il ne raccourcit pas npm ci
-      # (mesuré : npm ci = 10 min AVEC ce cache actif) et sa restauration coûte
-      # ~2min30 sur le step setup-node. Le cache node_modules ci-dessous le remplace.
+      # (mesuré : npm ci ~10 min avec OU sans ce cache) et sa restauration coûtait
+      # ~40s sur setup-node pour rien. Le vrai goulot est le WAN lent des runners
+      # self-hosted (~600 MB de deps téléchargés à chaque run) ; on l'attaque via
+      # un miroir npm LAN (input npm_registry), pas via un cache actions/cache dont
+      # la restauration s'est révélée PLUS lente que npm ci (22 min mesurés).
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ inputs.node_version }}
 
-      # Le cache 'npm' de setup-node ne se restaure pas dans ce conteneur, donc
-      # npm ci re-télécharge tout à chaque run (~11 min vs ~1 min hors conteneur).
-      # On cache directement node_modules et on skippe npm ci sur hit exact.
-      # La clé inclut l'image : les modules natifs sont compilés pour SON glibc/node,
-      # donc un bump d'image doit invalider le cache (sinon crash "invalid ELF").
-      - name: Cache node_modules
-        id: node_modules_cache
-        uses: actions/cache@v4
-        with:
-          path: ${{ inputs.node_modules_paths }}
-          key: e2e-node-modules-${{ inputs.playwright_image }}-${{ hashFiles('**/package-lock.json') }}
+      - name: Point npm at the LAN registry
+        if: inputs.npm_registry != ''
+        run: npm config set registry "${{ inputs.npm_registry }}"
 
       - name: Install dependencies
-        if: steps.node_modules_cache.outputs.cache-hit != 'true'
         run: npm ci
 
       # L'image fige les navigateurs pour UNE version de Playwright. Dès que le
@@ -97,11 +87,9 @@ jobs:
       # de node_modules : no-op quand les versions coïncident, téléchargement
       # rapide sinon. Les deps OS restent fournies par l'image (pas de --with-deps).
       - name: Sync browsers with the checked-out Playwright version
-        if: ${{ !inputs.cache_only }}
         run: npx playwright install ${{ inputs.playwright_browsers }}
 
       - name: Run E2E tests
-        if: ${{ !inputs.cache_only }}
         run: ${{ inputs.e2e_command }}
         env:
           CI: true
@@ -109,7 +97,7 @@ jobs:
 
       - name: Upload results
         uses: actions/upload-artifact@v4
-        if: always() && !inputs.cache_only
+        if: always()
         with:
           name: ${{ inputs.artifact_name }}
           path: |
