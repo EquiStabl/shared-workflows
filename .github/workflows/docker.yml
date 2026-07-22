@@ -16,9 +16,13 @@ on:
         type: string
         default: '24'
       runner:
-        description: 'Runner label for the build job (ubuntu-latest or a self-hosted scale set)'
+        description: 'Runner label for the build/deploy jobs (ubuntu-latest or a self-hosted scale set)'
         type: string
         default: 'ubuntu-latest'
+      resolve_runner:
+        description: 'Runner label for the resolve job (npm ci + nx affected — heavier on RAM). Defaults to `runner` when empty.'
+        type: string
+        default: ''
       remote_buildkit:
         description: 'Build via a remote in-cluster BuildKit (buildx driver=remote, mTLS). Requires the runner pod to mount the client cert at /certs/buildkit.'
         type: boolean
@@ -33,7 +37,7 @@ jobs:
   # on a branch push), it filters `images` down to the Nx affected apps; otherwise
   # it passes the full list through unchanged.
   resolve:
-    runs-on: ${{ inputs.runner }}
+    runs-on: ${{ inputs.resolve_runner || inputs.runner }}
     permissions:
       contents: read
       actions: read # nx-set-shas reads previous workflow runs to derive the base SHA
