@@ -23,6 +23,12 @@ on:
         description: 'Runner label (job sans container: — un runner standard suffit). Défaut ubuntu-latest.'
         type: string
         default: 'ubuntu-latest'
+      baseline_run_id:
+        description: >-
+          Run id d'où télécharger l'artefact de baseline, quand elle a été produite par un AUTRE run
+          (baseline mise en cache sur main plutôt que rejouée dans la PR). Vide = artefact du run courant.
+        type: string
+        default: ''
 
 permissions:
   pull-requests: write
@@ -32,11 +38,29 @@ jobs:
   compare:
     runs-on: ${{ inputs.runner }}
     steps:
-      - name: Download baseline artifact
+      # Deux steps plutôt qu'un seul paramétré : `run-id` n'accepte pas la chaîne vide,
+      # il faut donc l'omettre entièrement quand la baseline vient du run courant.
+      - name: Download baseline artifact (run courant)
+        if: inputs.baseline_run_id == ''
         uses: actions/download-artifact@v4
         with:
           name: ${{ inputs.baseline_artifact }}
           path: baseline
+
+      # Baseline mise en cache : l'artefact vit dans le run qui l'a produite sur main.
+      # `run-id` cross-run exige un token explicite + la permission `actions: read`.
+      # `continue-on-error` : un artefact expiré ou purgé ne doit pas casser la PR — le
+      # script de comparaison détecte l'absence de fichier et commente « baseline
+      # indisponible » (cf. la branche `!baselineData` plus bas).
+      - name: Download baseline artifact (run ${{ inputs.baseline_run_id }})
+        if: inputs.baseline_run_id != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.baseline_artifact }}
+          path: baseline
+          run-id: ${{ inputs.baseline_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Download PR artifact
         uses: actions/download-artifact@v4
