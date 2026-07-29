@@ -23,6 +23,10 @@ on:
         description: 'Runner label for the resolve job (npm ci + nx affected — heavier on RAM). Defaults to `runner` when empty.'
         type: string
         default: ''
+      npm_registry:
+        description: 'Registre npm pour le npm ci du job resolve (ex: miroir LAN Verdaccio/Nexus). Vide = registre par défaut.'
+        type: string
+        default: ''
       remote_buildkit:
         description: 'Build via a remote in-cluster BuildKit (buildx driver=remote, mTLS). Requires the runner pod to mount the client cert at /certs/buildkit.'
         type: boolean
@@ -58,12 +62,18 @@ jobs:
           filter: tree:0
           fetch-depth: 0
 
+      # Cf. nx-ci.yml : le cache npm de setup-node passe par le WAN, un miroir LAN le
+      # rend inutile (`cache: ''` = pas de cache). Sans miroir, on le conserve.
       - name: Setup Node
         if: ${{ inputs.affected && github.event_name == 'push' }}
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
           node-version: ${{ inputs.node_version }}
-          cache: 'npm'
+          cache: ${{ inputs.npm_registry == '' && 'npm' || '' }}
+
+      - name: Point npm at the LAN registry
+        if: ${{ inputs.affected && github.event_name == 'push' && inputs.npm_registry != '' }}
+        run: npm config set registry "${{ inputs.npm_registry }}"
 
       - name: Install deps
         if: ${{ inputs.affected && github.event_name == 'push' }}
